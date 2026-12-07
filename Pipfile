@@ -27,7 +27,7 @@ django-debug-toolbar = "~=8.0"
 black = "~=26.10"
 pre-commit = "~=4.7"
 flake8 = "~=7.5"
-coverage = "~=7.17"
+coverage = "~=7.18"
 mypy = "~=2.4"
 django-stubs = {extras = ["compatible-mypy"], version = "~=6.1"}
 djangorestframework-stubs = {extras = ["compatible-mypy"], version = "~=3.18"}
