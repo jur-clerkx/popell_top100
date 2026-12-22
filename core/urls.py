@@ -2,11 +2,13 @@ from django.urls import path
 
 
 import core.views.dashboard as dashboard_views
+import core.views.status as status_views
 import core.views.voting as voting_views
 
 app_name = "core"
 urlpatterns = [
     path("", voting_views.IndexView.as_view(), name="index"),
+    path("status/", status_views.StatusView.as_view(), name="status"),
     path("closed/", voting_views.HitlistClosedView.as_view(), name="closed"),
     path("stemmen/", voting_views.VoteView.as_view(), name="vote"),
     path(
