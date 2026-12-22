@@ -8,6 +8,7 @@ on:
 env:
   SPOTIPY_CLIENT_ID: ${{ secrets.SPOTIPY_CLIENT_ID }}
   SPOTIPY_CLIENT_SECRET: ${{ secrets.SPOTIPY_CLIENT_SECRET }}
+  DJANGO_SECRET: "testsecret1234"
 
 jobs:
   test:
