@@ -1,4 +1,7 @@
+from unittest.mock import patch
+
 from django.contrib.auth.models import AnonymousUser
+from django.db import OperationalError
 from django.test import TestCase, RequestFactory
 from django.urls import reverse
 from datetime import datetime, timedelta
@@ -116,3 +119,36 @@ class VoteViewTests(TestCase):
         self.assertRedirects(
             response, reverse("core:closed"), fetch_redirect_response=False
         )
+
+
+class StatusViewTests(TestCase):
+    def setUp(self):
+        self.url = reverse("core:status")
+
+    def test_status_ok(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertJSONEqual(
+            response.content,
+            {"status": "ok", "database": "ok"},
+        )
+        cache_control = response.headers.get("Cache-Control", "")
+        self.assertIn("no-cache", cache_control)
+        self.assertIn("no-store", cache_control)
+
+    def test_status_head(self):
+        response = self.client.head(self.url)
+        self.assertEqual(response.status_code, 200)
+
+    @patch(
+        "core.views.status.connection.cursor",
+        side_effect=OperationalError("db down"),
+    )
+    def test_status_database_error(self, _mock_cursor):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 503)
+        self.assertJSONEqual(
+            response.content,
+            {"status": "error", "database": "error"},
+        )
+        self.assertNotIn(b"db down", response.content)

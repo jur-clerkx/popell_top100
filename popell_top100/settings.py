@@ -147,16 +147,16 @@ CRISPY_TEMPLATE_PACK = "bootstrap5"
 
 
 def traces_sampler(sampling_context: dict) -> int:
-    if sampling_context.get(
-        "wsgi_environ"
-    ) and "FreshpingBot" in sampling_context.get(
-        "wsgi_environ"
-    ).get(  # type: ignore
-        "HTTP_USER_AGENT"
+    wsgi_environ = sampling_context.get("wsgi_environ") or {}
+    user_agent = wsgi_environ.get("HTTP_USER_AGENT") or ""
+    path_info = wsgi_environ.get("PATH_INFO") or ""
+    if (
+        "FreshpingBot" in user_agent
+        or "Uptime-Kuma" in user_agent
+        or path_info == "/status/"
     ):
         return 0
-    else:
-        return 1
+    return 1
 
 
 sentry_dns = os.getenv("SENTRY_DNS")
