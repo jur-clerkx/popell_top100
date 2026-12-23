@@ -52,7 +52,7 @@ class TrackStatsGetView(APIView):
         track_uri = request.GET.get("spotify_uri", "")
         print(title, year, artist, track_uri)
         hitlist = HitListService.get_by_year(year)
-        track = Track.find_by_uri_or_title(track_uri, title)
+        track = Track.find_by_uri_or_title(track_uri, title, artist)
         if track is None:
             return Response(
                 status=status.HTTP_404_NOT_FOUND,
