@@ -1,5 +1,5 @@
 {% extends 'dashboard/base.html' %}
-{% load crispy_forms_filters %}
+{% load crispy_forms_filters core_extras %}
 {% block head %}
     {{ form.media.css }}
     <style>
@@ -10,16 +10,81 @@
     <h1>Nummers samenvoegen</h1>
 {% endblock %}
 {% block content %}
+    {% if preview_from and preview_to %}
+        <div class="card mb-3">
+            <div class="card-body">
+                <div class="row align-items-center g-3">
+                    <div class="col-md-5">
+                        <div class="text-danger small fw-bold text-uppercase mb-1">Wordt verwijderd</div>
+                        <div class="fw-bold">{{ preview_from.title }}</div>
+                        <div class="text-muted small">{{ preview_from.artists.all|artist_list }}</div>
+                        <div class="mt-1 d-flex flex-wrap gap-1 align-items-center">
+                            <span class="badge bg-blue-lt">
+                                {% if preview_from_votes == 1 %}1 stem{% else %}{{ preview_from_votes }} stemmen{% endif %}
+                            </span>
+                            {% if preview_from.is_non_spotify %}
+                                <span class="badge bg-warning-lt">Eigen nummer</span>
+                            {% elif preview_from.spotify_url %}
+                                <a href="{{ preview_from.spotify_url }}"
+                                   target="_blank"
+                                   rel="noopener noreferrer"
+                                   class="badge bg-green-lt text-decoration-none">
+                                    Spotify &#8599;
+                                </a>
+                            {% endif %}
+                            {% if preview_from.spotify_uri %}
+                                <code class="small text-muted">{{ preview_from.spotify_uri|spotify_track_id }}</code>
+                            {% endif %}
+                        </div>
+                    </div>
+                    <div class="col-md-2 text-center">
+                        <div class="mb-2 text-muted">&#8594;</div>
+                        <a href="{% url 'core:merge-tracks' %}?merge_from={{ preview_to.id }}&amp;merge_to={{ preview_from.id }}{% if next_url %}&amp;next={{ next_url|urlencode }}{% endif %}"
+                           class="btn btn-outline-secondary btn-sm">
+                            Wissel om
+                        </a>
+                    </div>
+                    <div class="col-md-5">
+                        <div class="text-success small fw-bold text-uppercase mb-1">Blijft behouden</div>
+                        <div class="fw-bold">{{ preview_to.title }}</div>
+                        <div class="text-muted small">{{ preview_to.artists.all|artist_list }}</div>
+                        <div class="mt-1 d-flex flex-wrap gap-1 align-items-center">
+                            <span class="badge bg-blue-lt">
+                                {% if preview_to_votes == 1 %}1 stem{% else %}{{ preview_to_votes }} stemmen{% endif %}
+                            </span>
+                            {% if preview_to.is_non_spotify %}
+                                <span class="badge bg-warning-lt">Eigen nummer</span>
+                            {% elif preview_to.spotify_url %}
+                                <a href="{{ preview_to.spotify_url }}"
+                                   target="_blank"
+                                   rel="noopener noreferrer"
+                                   class="badge bg-green-lt text-decoration-none">
+                                    Spotify &#8599;
+                                </a>
+                            {% endif %}
+                            {% if preview_to.spotify_uri %}
+                                <code class="small text-muted">{{ preview_to.spotify_uri|spotify_track_id }}</code>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    {% endif %}
     <div class="card">
         <form method="post">
             {% csrf_token %}
+            {% if next_url %}
+                <input type="hidden" name="next" value="{{ next_url }}">
+            {% endif %}
             <div class="card-body">
                 {{ form | crispy }}
             </div>
             <div class="card-footer text-end">
                 <div class="d-flex">
-                    <a href="{% url "core:dashboard" %}" class="btn btn-link">Annuleren</a>
-                    <button type="submit" class="btn btn-primary ms-auto">Aanpassen</button>
+                    {% url "core:dashboard" as dashboard_fallback %}
+                    <a href="{{ next_url|default:dashboard_fallback }}" class="btn btn-link">Annuleren</a>
+                    <button type="submit" class="btn btn-primary ms-auto">Samenvoegen</button>
                 </div>
             </div>
         </form>

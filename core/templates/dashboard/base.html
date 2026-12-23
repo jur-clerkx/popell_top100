@@ -64,7 +64,7 @@
                                 {% url 'core:similar-track-list' as similartracklist_link %}
                                 <a class="dropdown-item{% if request.path == similartracklist_link %} active{% endif %}"
                                    href="{{ similartracklist_link }}">
-                                    Dubbellen nummers
+                                    Dubbele nummers
                                 </a>
                                 {% url 'core:merge-tracks' as mergetracks_link %}
                                 <a class="dropdown-item{% if request.path == mergetracks_link %} active{% endif %}"
@@ -93,6 +93,14 @@
         </div>
         <div class="page-body">
             <div class="container-xl">
+                {% if messages %}
+                    {% for message in messages %}
+                        <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags|default:'info' }}{% endif %} alert-dismissible" role="alert">
+                            <div>{{ message }}</div>
+                            <a class="btn-close" data-bs-dismiss="alert" aria-label="close"></a>
+                        </div>
+                    {% endfor %}
+                {% endif %}
                 {% block content %}{% endblock %}
             </div>
         </div>

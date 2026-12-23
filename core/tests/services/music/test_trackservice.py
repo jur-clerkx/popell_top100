@@ -1,7 +1,9 @@
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 from django.test import TestCase
 
 from core.models.music import Artist, Track
+from core.models.voting import HitList, Vote, VoteSubmission
 from core.services.music import TrackService
 
 
@@ -131,3 +133,46 @@ class TrackServiceTests(TestCase):
         self.assertEqual(
             1, Track.objects.count(), "Track should not be duplicated!"
         )
+
+    def test_merge_tracks_moves_votes_deletes_source_and_returns_count(self):
+        artist = Artist.objects.create(name="Queen", is_non_spotify=False)
+        from_track = Track.objects.create(
+            title="Bohemian Rhapsody",
+            spotify_uri="spotify:track:old",
+            is_non_spotify=False,
+        )
+        from_track.artists.add(artist)
+        to_track = Track.objects.create(
+            title="Bohemian Rhapsody",
+            spotify_uri="spotify:track:new",
+            is_non_spotify=False,
+        )
+        to_track.artists.add(artist)
+
+        now = datetime.now()
+        hitlist = HitList.objects.create(
+            name="Merge List",
+            vote_start_date=now - timedelta(days=1),
+            vote_end_date=now + timedelta(days=1),
+        )
+        sub1 = VoteSubmission.objects.create(
+            submitter_name="Alice", hit_list=hitlist
+        )
+        sub2 = VoteSubmission.objects.create(
+            submitter_name="Bob", hit_list=hitlist
+        )
+        Vote.objects.create(track=from_track, submission=sub1, points=5)
+        Vote.objects.create(track=from_track, submission=sub2, points=3)
+
+        moved_votes = TrackService.merge_tracks(from_track.id, to_track.id)
+
+        self.assertEqual(moved_votes, 2)
+        self.assertFalse(Track.objects.filter(id=from_track.id).exists())
+        self.assertEqual(Vote.objects.filter(track=to_track).count(), 2)
+
+    def test_merge_tracks_same_id_raises_value_error(self):
+        track = Track.objects.create(
+            title="Solo", spotify_uri="spotify:track:solo"
+        )
+        with self.assertRaises(ValueError):
+            TrackService.merge_tracks(track.id, track.id)
