@@ -30,6 +30,11 @@ urlpatterns = [
         "dashboard/", dashboard_views.DashboardView.as_view(), name="dashboard"
     ),
     path(
+        "dashboard/track/<uuid:pk>",
+        dashboard_views.TrackDetailView.as_view(),
+        name="track-detail",
+    ),
+    path(
         "dashboard/cms/hitlist",
         dashboard_views.HistListListView.as_view(),
         name="hitlist-list",
@@ -53,6 +58,11 @@ urlpatterns = [
         "dashboard/cms/hitlist/export/<str:pk>",
         dashboard_views.HitListExportView.as_view(),
         name="hitlist-export",
+    ),
+    path(
+        "dashboard/cms/hitlist/export-voters/<uuid:pk>",
+        dashboard_views.HitListExportVotersView.as_view(),
+        name="hitlist-export-voters",
     ),
     path(
         "dashboard/cms/similar-tracks",
