@@ -1,5 +1,11 @@
 import logging
+import uuid
+from typing import Any, Optional
+
+from django.contrib import messages
+from django.db.models import Count
 from django.shortcuts import get_object_or_404, redirect
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.views.generic import (
     TemplateView,
@@ -24,6 +30,9 @@ from tinymce.widgets import TinyMCE  # type: ignore
 
 HITLIST_LIST_URL = "core:hitlist-list"
 DASHBOARD_URL = "core:dashboard"
+SIMILAR_TRACK_LIST_URL = "core:similar-track-list"
+THRESHOLD_CHOICES = [65, 70, 75, 80, 85, 90]
+VALID_SCOPES = {"all", "voted", "current"}
 
 
 logger = logging.getLogger(__name__)
@@ -59,9 +68,37 @@ class HistListListView(LoginRequiredMixin, ListView):
 class SimilarTrackView(LoginRequiredMixin, TemplateView):
     template_name = "dashboard/cms/similartracks.html"
 
-    def get_context_data(self, **kwargs):
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         ctx = super().get_context_data(**kwargs)
-        ctx["similar_tracks"] = SimilarTrackService.get_similar_tracks()
+        raw_threshold = self.request.GET.get("threshold", "75")
+        try:
+            threshold = int(raw_threshold)
+        except (ValueError, TypeError):
+            threshold = 75
+        threshold = max(50, min(100, threshold))
+
+        scope = self.request.GET.get("scope", "all")
+        if scope not in VALID_SCOPES:
+            scope = "all"
+
+        try:
+            current_hitlist = SettingsService.get_current_hitlist(self.request)
+        except HitList.DoesNotExist:
+            current_hitlist = None
+
+        if scope == "current" and current_hitlist is None:
+            scope = "all"
+
+        ctx["similar_tracks"] = SimilarTrackService.get_similar_tracks(
+            threshold=threshold,
+            scope=scope,
+            hitlist=current_hitlist,
+        )
+        ctx["threshold"] = threshold
+        ctx["threshold_choices"] = THRESHOLD_CHOICES
+        ctx["scope"] = scope
+        ctx["current_hitlist"] = current_hitlist
+        ctx["return_url"] = self.request.get_full_path()
         return ctx
 
 
@@ -148,10 +185,77 @@ class CustomTrackUpdateView(LoginRequiredMixin, UpdateView):
 class MergeTracksView(LoginRequiredMixin, FormView):
     form_class = MergeTracksForm
     template_name = "dashboard/cms/mergetracks.html"
-    success_url = reverse_lazy(HITLIST_LIST_URL)
 
-    def form_valid(self, form):
-        form.save()
+    def _parse_track_from_param(self, param_name: str) -> Optional[Track]:
+        raw = self.request.GET.get(param_name)
+        if not raw:
+            return None
+        try:
+            parsed_uuid = uuid.UUID(raw)
+        except (ValueError, TypeError):
+            return None
+        return (
+            Track.objects.prefetch_related("artists")
+            .annotate(vote_count=Count("vote", distinct=True))
+            .filter(id=parsed_uuid)
+            .first()
+        )
+
+    def _get_safe_next_url(self) -> Optional[str]:
+        candidate = self.request.POST.get("next") or self.request.GET.get(
+            "next"
+        )
+        if not candidate:
+            return None
+        if url_has_allowed_host_and_scheme(
+            url=candidate,
+            allowed_hosts={self.request.get_host()},
+            require_https=self.request.is_secure(),
+        ):
+            return candidate
+        return None
+
+    def get_initial(self) -> dict[str, Any]:
+        initial = super().get_initial()
+        merge_from = self._parse_track_from_param("merge_from")
+        merge_to = self._parse_track_from_param("merge_to")
+        if merge_from is not None:
+            initial["merge_from"] = merge_from
+        if merge_to is not None:
+            initial["merge_to"] = merge_to
+        return initial
+
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        ctx = super().get_context_data(**kwargs)
+        preview_from = self._parse_track_from_param("merge_from")
+        preview_to = self._parse_track_from_param("merge_to")
+        ctx["preview_from"] = preview_from
+        ctx["preview_to"] = preview_to
+        ctx["preview_from_votes"] = (
+            int(getattr(preview_from, "vote_count", 0))
+            if preview_from is not None
+            else 0
+        )
+        ctx["preview_to_votes"] = (
+            int(getattr(preview_to, "vote_count", 0))
+            if preview_to is not None
+            else 0
+        )
+        ctx["next_url"] = self._get_safe_next_url()
+        return ctx
+
+    def get_success_url(self) -> str:
+        return self._get_safe_next_url() or str(
+            reverse_lazy(SIMILAR_TRACK_LIST_URL)
+        )
+
+    def form_valid(self, form: MergeTracksForm):
+        from_track, to_track, moved_votes = form.save()
+        messages.success(
+            self.request,
+            f'"{from_track}" is samengevoegd met "{to_track}" '
+            f"({moved_votes} stemmen verplaatst).",
+        )
         return super().form_valid(form)
 
 

@@ -1,11 +1,161 @@
 {% extends 'dashboard/base.html' %}
+{% load core_extras %}
 {% block title %}
-    <h1>Top 100 lijsten</h1>
+    <h1>Dubbele nummers</h1>
 {% endblock %}
 {% block content %}
+    <div class="card mb-3">
+        <div class="card-body">
+            <form method="get" class="row g-3 align-items-end">
+                <div class="col-md-4">
+                    <label class="form-label" for="scopeSelect">Bereik</label>
+                    <select class="form-select" id="scopeSelect" name="scope">
+                        <option value="all"{% if scope == "all" %} selected{% endif %}>Alle nummers</option>
+                        <option value="voted"{% if scope == "voted" %} selected{% endif %}>Alleen nummers met stemmen</option>
+                        {% if current_hitlist %}
+                            <option value="current"{% if scope == "current" %} selected{% endif %}>
+                                Huidige lijst ({{ current_hitlist.name }})
+                            </option>
+                        {% endif %}
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label" for="thresholdSelect">Minimale overeenkomst</label>
+                    <select class="form-select" id="thresholdSelect" name="threshold">
+                        {% for value in threshold_choices %}
+                            <option value="{{ value }}"{% if value == threshold %} selected{% endif %}>
+                                {{ value }}%{% if value == 75 %} (standaard){% endif %}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <button type="submit" class="btn btn-primary w-100">Filteren</button>
+                </div>
+                <div class="col-md-3 text-md-end">
+                    <span class="badge bg-blue-lt fs-5">
+                        {% if similar_tracks|length == 1 %}
+                            1 mogelijk duplicaat
+                        {% else %}
+                            {{ similar_tracks|length }} mogelijke duplicaten
+                        {% endif %}
+                    </span>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <div class="card">
-        {% for match in similar_tracks %}
-            <p>{{ match }}</p>
-        {% endfor %}
+        <div class="table-responsive">
+            <table class="table table-vcenter card-table">
+                <caption>Mogelijke dubbele nummers</caption>
+                <thead>
+                    <tr>
+                        <th>Overeenkomst</th>
+                        <th>Aanbevolen om te behouden</th>
+                        <th>Mogelijk duplicaat (verwijderen)</th>
+                        <th class="w-1">Acties</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for match in similar_tracks %}
+                        <tr>
+                            <td class="text-nowrap">
+                                <span class="badge {% if match.score >= 95 %}bg-danger{% elif match.score >= 85 %}bg-warning{% else %}bg-info{% endif %}">
+                                    {{ match.score }}%
+                                </span>
+                                <div class="text-muted small mt-1">{{ match.reason }}</div>
+                            </td>
+                            <td>
+                                <div class="d-flex align-items-center">
+                                    {% if match.recommended_keep.image_url %}
+                                        <img src="{{ match.recommended_keep.image_url }}"
+                                             alt=""
+                                             class="avatar avatar-sm me-2"
+                                             style="object-fit: cover;">
+                                    {% else %}
+                                        <span class="avatar avatar-sm me-2">&#9835;</span>
+                                    {% endif %}
+                                    <div>
+                                        <div class="fw-bold">{{ match.recommended_keep.title }}</div>
+                                        <div class="text-muted small">{{ match.recommended_keep.artists.all|artist_list }}</div>
+                                        <div class="mt-1 d-flex flex-wrap gap-1 align-items-center">
+                                            <span class="badge bg-blue-lt">
+                                                {% if match.keep_votes == 1 %}1 stem{% else %}{{ match.keep_votes }} stemmen{% endif %}
+                                            </span>
+                                            {% if match.recommended_keep.is_non_spotify %}
+                                                <span class="badge bg-warning-lt">Eigen nummer</span>
+                                            {% elif match.recommended_keep.spotify_url %}
+                                                <a href="{{ match.recommended_keep.spotify_url }}"
+                                                   target="_blank"
+                                                   rel="noopener noreferrer"
+                                                   class="badge bg-green-lt text-decoration-none">
+                                                    Spotify &#8599;
+                                                </a>
+                                            {% endif %}
+                                            {% if match.recommended_keep.spotify_uri %}
+                                                <code class="small text-muted">{{ match.recommended_keep.spotify_uri|spotify_track_id }}</code>
+                                            {% endif %}
+                                        </div>
+                                    </div>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="d-flex align-items-center">
+                                    {% if match.recommended_remove.image_url %}
+                                        <img src="{{ match.recommended_remove.image_url }}"
+                                             alt=""
+                                             class="avatar avatar-sm me-2"
+                                             style="object-fit: cover;">
+                                    {% else %}
+                                        <span class="avatar avatar-sm me-2">&#9835;</span>
+                                    {% endif %}
+                                    <div>
+                                        <div class="fw-bold">{{ match.recommended_remove.title }}</div>
+                                        <div class="text-muted small">{{ match.recommended_remove.artists.all|artist_list }}</div>
+                                        <div class="mt-1 d-flex flex-wrap gap-1 align-items-center">
+                                            <span class="badge bg-blue-lt">
+                                                {% if match.remove_votes == 1 %}1 stem{% else %}{{ match.remove_votes }} stemmen{% endif %}
+                                            </span>
+                                            {% if match.recommended_remove.is_non_spotify %}
+                                                <span class="badge bg-warning-lt">Eigen nummer</span>
+                                            {% elif match.recommended_remove.spotify_url %}
+                                                <a href="{{ match.recommended_remove.spotify_url }}"
+                                                   target="_blank"
+                                                   rel="noopener noreferrer"
+                                                   class="badge bg-green-lt text-decoration-none">
+                                                    Spotify &#8599;
+                                                </a>
+                                            {% endif %}
+                                            {% if match.recommended_remove.spotify_uri %}
+                                                <code class="small text-muted">{{ match.recommended_remove.spotify_uri|spotify_track_id }}</code>
+                                            {% endif %}
+                                        </div>
+                                    </div>
+                                </div>
+                            </td>
+                            <td class="text-nowrap">
+                                <div class="btn-list flex-nowrap">
+                                    <a href="{% url 'core:merge-tracks' %}?merge_from={{ match.recommended_remove.id }}&amp;merge_to={{ match.recommended_keep.id }}&amp;next={{ return_url|urlencode }}"
+                                       class="btn btn-primary btn-sm">
+                                        Samenvoegen
+                                    </a>
+                                    <a href="{% url 'core:merge-tracks' %}?merge_from={{ match.recommended_keep.id }}&amp;merge_to={{ match.recommended_remove.id }}&amp;next={{ return_url|urlencode }}"
+                                       class="btn btn-outline-secondary btn-sm">
+                                        Andersom
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="4" class="text-center py-4 text-muted">
+                                Geen mogelijke dubbele nummers gevonden met de huidige filters.
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
     </div>
 {% endblock %}

@@ -1,6 +1,5 @@
 from django import forms
 
-from core.models.voting import VoteSubmission
 from core.models.music import Track
 from core.services.music import TrackService
 from core.services.voting import VoteSubmissionService
@@ -56,24 +55,28 @@ class MergeTracksForm(forms.Form):
     merge_from = forms.ModelChoiceField(
         Track.objects.all().order_by("title").prefetch_related("artists"),
         required=True,
+        label="Samenvoegen van (wordt verwijderd)",
         widget=TrackSelectWidget(),
     )
     merge_to = forms.ModelChoiceField(
         Track.objects.all().order_by("title").prefetch_related("artists"),
         required=True,
+        label="Samenvoegen naar (blijft behouden)",
         widget=TrackSelectWidget(),
     )
 
     def clean(self):
         cleaned_data = super().clean()
-        if cleaned_data["merge_from"] == cleaned_data["merge_to"]:
+        merge_from = cleaned_data.get("merge_from")
+        merge_to = cleaned_data.get("merge_to")
+        if merge_from and merge_to and merge_from == merge_to:
             raise forms.ValidationError(
                 "Selecteer 2 verschillende nummers om samen te voegen!"
             )
         return cleaned_data
 
-    def save(self):
-        cleaned_data = super().clean()
-        TrackService.merge_tracks(
-            cleaned_data["merge_from"].id, cleaned_data["merge_to"].id
-        )
+    def save(self) -> tuple[Track, Track, int]:
+        from_track: Track = self.cleaned_data["merge_from"]
+        to_track: Track = self.cleaned_data["merge_to"]
+        moved_votes = TrackService.merge_tracks(from_track.id, to_track.id)
+        return from_track, to_track, moved_votes
