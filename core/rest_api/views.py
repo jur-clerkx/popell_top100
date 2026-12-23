@@ -80,6 +80,20 @@ class TrackStatsGetView(APIView):
         votes = VoteSubmission.objects.filter(
             hit_list=hitlist, vote__track=track, is_invalidated=False
         ).values("submitter_name")
+        edition_history = HitListService.get_track_edition_history(track)
+        other_editions = [
+            {
+                "edition": edition.hitlist.name,
+                "year": edition.hitlist.vote_start_date.year,
+                "position": edition.position,
+                "total_tracks": edition.total_tracks,
+                "position_change": edition.position_change,
+                "points": edition.points,
+                "number_of_votes": edition.vote_count,
+            }
+            for edition in edition_history
+            if edition.hitlist.id != hitlist.id
+        ]
         return Response(
             {
                 "track": str(track),
@@ -87,5 +101,6 @@ class TrackStatsGetView(APIView):
                 "points": points,
                 "number_of_votes": vote_count,
                 "voters": list(votes),
+                "other_editions": other_editions,
             }
         )

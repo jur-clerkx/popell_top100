@@ -62,6 +62,7 @@ class TrackStatsGetViewTest(TestCase):
                 "points": 3,
                 "number_of_votes": 1,
                 "voters": [{"submitter_name": "Mieppie"}],
+                "other_editions": [],
             },
         )
 
@@ -117,5 +118,102 @@ class TrackStatsGetViewTest(TestCase):
                 "points": 5,
                 "number_of_votes": 1,
                 "voters": [{"submitter_name": "Voter"}],
+                "other_editions": [],
             },
+        )
+
+    def test_should_include_other_editions_stats(self):
+        hitlist_2023 = HitList.objects.create(
+            name="Top 100 2023",
+            vote_start_date=datetime.datetime(2023, 10, 1, 0, 0, 0),
+            vote_end_date=datetime.datetime(2023, 12, 25, 0, 0, 0),
+        )
+        hitlist_2024 = HitList.objects.create(
+            name="Top 100 2024",
+            vote_start_date=datetime.datetime(2024, 12, 1, 0, 0, 0),
+            vote_end_date=datetime.datetime(2024, 12, 25, 0, 0, 0),
+        )
+        hitlist_2025 = HitList.objects.create(
+            name="Top 100 2025",
+            vote_start_date=datetime.datetime(2025, 11, 1, 0, 0, 0),
+            vote_end_date=datetime.datetime(2025, 12, 25, 0, 0, 0),
+        )
+
+        # 2023: Metallica ranked 2nd of 2 (position_change=None)
+        sub_2023_a = VoteSubmission.objects.create(
+            submitter_name="Voter A", hit_list=hitlist_2023
+        )
+        Vote.objects.create(
+            track=self.track_u2, submission=sub_2023_a, points=5
+        )
+        sub_2023_b = VoteSubmission.objects.create(
+            submitter_name="Voter B", hit_list=hitlist_2023
+        )
+        Vote.objects.create(
+            track=self.track_metallica, submission=sub_2023_b, points=2
+        )
+
+        # 2024: Metallica ranked 1st of 2 (position_change=2 - 1 = 1)
+        sub_2024_a = VoteSubmission.objects.create(
+            submitter_name="Voter A", hit_list=hitlist_2024
+        )
+        Vote.objects.create(
+            track=self.track_metallica, submission=sub_2024_a, points=5
+        )
+        sub_2024_b = VoteSubmission.objects.create(
+            submitter_name="Voter B", hit_list=hitlist_2024
+        )
+        Vote.objects.create(
+            track=self.track_u2, submission=sub_2024_b, points=1
+        )
+
+        # 2025: Metallica absent (only U2 voted)
+        sub_2025 = VoteSubmission.objects.create(
+            submitter_name="Voter C", hit_list=hitlist_2025
+        )
+        Vote.objects.create(track=self.track_u2, submission=sub_2025, points=4)
+
+        url = reverse("api:track-stats")
+        response = self.client.get(
+            url,
+            {
+                "title": "One",
+                "artist": "Metallica",
+                "spotify_uri": "spotify:track:5IX4TbIR5mMHGE4wiWwKW0",
+                "year": "2026",
+                "format": "json",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["other_editions"],
+            [
+                {
+                    "edition": "Top 100 2025",
+                    "year": 2025,
+                    "position": None,
+                    "total_tracks": 1,
+                    "position_change": None,
+                    "points": 0,
+                    "number_of_votes": 0,
+                },
+                {
+                    "edition": "Top 100 2024",
+                    "year": 2024,
+                    "position": 1,
+                    "total_tracks": 2,
+                    "position_change": 1,
+                    "points": 5,
+                    "number_of_votes": 1,
+                },
+                {
+                    "edition": "Top 100 2023",
+                    "year": 2023,
+                    "position": 2,
+                    "total_tracks": 2,
+                    "position_change": None,
+                    "points": 2,
+                    "number_of_votes": 1,
+                },
+            ],
         )
