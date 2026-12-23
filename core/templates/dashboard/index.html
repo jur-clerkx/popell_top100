@@ -13,126 +13,372 @@
 {% endblock %}
 
 {% block content %}
-    <label for="hitlistSelect">
-        <p>Selecteer lijst voor overzicht:</p>
-    </label>
-    {% if request.session.spotify_token and hitlist %}
-        <a href="{% url 'core:create-spotify-playlist' hitlist.id %}" class="btn btn-primary">
-            Maak spotify afspeellijst
-        </a>
-    {% else %}
-        <a href="{% url 'core:spotify-oauth' %}" class="btn btn-primary">
-            Authenticate spotify
-        </a>
-    {% endif %}
-    <select class="form-select" id="hitlistSelect" onchange="changeHitlist()">
-        {% for item in hitlists %}
-            <option{% if item == hitlist %} selected{% endif %} value="{{ item.id }}">{{ item.name }}</option>
-        {% endfor %}
-    </select>
-    <div class="card mt-4">
-        <div class="card-header">
-            <h4>Tussenstand voor {{ hitlist.name }}</h4>
-        </div>
-        <div class="table-responsive">
-            <table class="table card-table table-vcenter text-nowrap datatable">
-                <caption>Tussenstand voor {{ hitlist.name }}</caption>
-                <tr>
-                    <th>#</th>
-                    <th>Titel</th>
-                    <th>Artiest</th>
-                    <th>Punten</th>
-                    <th>Stemmen</th>
-                </tr>
-                {% for track in hitlist.get_list %}
-                    <tr{% if track.is_non_spotify %} class="bg-danger-lt"{% endif %}>
-                        <td>{{ forloop.counter }}</td>
-                        <td>{{ track.title }}</td>
-                        <td>{{ track.artists.all | artist_list }}</td>
-                        <td>{{ track.score }}</td>
-                        <td>{{ track.votes }}</td>
-                    </tr>
-                {% empty %}
-                    <tr>
-                        <td colspan="5">
-                            <h3>Nog geen stemmen binnen</h3>
-                        </td>
-                    </tr>
-                {% endfor %}
-            </table>
-        </div>
-    </div>
-
-    <div class="card mt-4">
-        <div class="card-header">
-            <h4>Stemmen voor {{ hitlist.name }} ({{ vote_count }} geldige stemmen, {{ invalidated }} ongeldig)</h4>
-        </div>
-        <div class="table-responsive">
-            <table class="table card-table table-vcenter text-nowrap datatable">
-                <caption>Alle stemmen voor deze top 100 lijst</caption>
-                <tr>
-                    <th>Ongeldig?</th>
-                    <th>Door</th>
-                    <th>Tijd</th>
-                    <th>#1</th>
-                    <th>#2</th>
-                    <th>#3</th>
-                    <th>#4</th>
-                    <th>#5</th>
-                </tr>
-                {% for vote in hitlist.votesubmission_set.all|dictsortreversed:"timestamp" %}
-                    {% with vote.vote_set.all as votes %}
-                        <tr>
-                            <td>
-                                <a href="{% url 'core:toggle-submission-invalidation' vote.id %}">
-                                    {{ vote.is_invalidated|yesno:"Ja,Nee" }}
+    {% if hitlist %}
+        <div class="card mb-3">
+            <div class="card-body">
+                <div class="row g-3 align-items-end">
+                    <div class="col-md-5">
+                        <label for="hitlistSelect" class="form-label">Lijst</label>
+                        <select class="form-select" id="hitlistSelect" onchange="changeHitlist()">
+                            {% for item in hitlists %}
+                                <option{% if item == hitlist %} selected{% endif %} value="{{ item.id }}">{{ item.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-7">
+                        <div class="d-flex flex-wrap gap-2 justify-content-md-end">
+                            <a href="{% url 'core:hitlist-export-voters' hitlist.id %}" class="btn btn-outline-primary">
+                                Download stemmers (CSV)
+                            </a>
+                            <a href="{% url 'core:hitlist-export' hitlist.id %}" class="btn btn-outline-secondary">
+                                Exporteer lijst (Excel)
+                            </a>
+                            {% if request.session.spotify_token %}
+                                <a href="{% url 'core:create-spotify-playlist' hitlist.id %}" class="btn btn-success">
+                                    Maak Spotify afspeellijst
                                 </a>
-                            </td>
-                            <td>{{ vote.submitter_name }}</td>
-                            <td>{{ vote.timestamp }}</td>
-                            <td>{{ votes.0.track }}</td>
-                            <td>{{ votes.1.track }}</td>
-                            <td>{{ votes.2.track }}</td>
-                            <td>{{ votes.3.track }}</td>
-                            <td>{{ votes.4.track }}</td>
-                        </tr>
-                    {% endwith %}
-                {% empty %}
-                    <tr>
-                        <td colspan="8">
-                            <h3>Nog geen stemmen binnen</h3>
-                        </td>
-                    </tr>
-                {% endfor %}
-            </table>
+                            {% else %}
+                                <a href="{% url 'core:spotify-oauth' %}" class="btn btn-primary">
+                                    Authenticate Spotify
+                                </a>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
-    </div>
 
-    <div class="card mt-4">
-        <div class="card-header">
-            <h4>Stem namen</h4>
+        <div class="row row-deck row-cards mb-3">
+            <div class="col-sm-6 col-lg-3">
+                <div class="card">
+                    <div class="card-body">
+                        <div class="subheader">Geldige stemmen</div>
+                        <div class="h1 mb-0">{{ vote_count }}</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card">
+                    <div class="card-body">
+                        <div class="subheader">Ongeldige stemmen</div>
+                        <div class="h1 mb-0{% if invalidated > 0 %} text-danger{% endif %}">{{ invalidated }}</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card">
+                    <div class="card-body">
+                        <div class="subheader">Unieke nummers</div>
+                        <div class="h1 mb-0">{{ track_count }}</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="card">
+                    <div class="card-body">
+                        <div class="subheader">Status</div>
+                        <div class="d-flex align-items-center gap-2 mt-1">
+                            {% if is_hitlist_open %}
+                                <span class="badge bg-green-lt fs-5">Geopend</span>
+                            {% else %}
+                                <span class="badge bg-red-lt fs-5">Gesloten</span>
+                            {% endif %}
+                        </div>
+                        <div class="text-muted small mt-2">
+                            {{ hitlist.vote_start_date|date:"d-m-Y" }} &ndash; {{ hitlist.vote_end_date|date:"d-m-Y" }}
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
-        <div class="table-responsive">
-            <table class="table card-table table-vcenter text-nowrap datatable">
-                <caption>Lijst van namen van de mensen die gestemd hebben</caption>
-                <tr>
-                    <th>Naam</th>
-                </tr>
-                {% for vote in hitlist.votesubmission_set.all %}
-                    {% if not vote.is_invalidated %}
-                        <tr>
-                            <td>{{ vote.submitter_name }}</td>
-                        </tr>
-                    {% endif %}
-                {% empty %}
-                    <tr>
-                        <td colspan="8">
-                            <h3>Nog geen stemmen binnen</h3>
-                        </td>
-                    </tr>
-                {% endfor %}
-            </table>
-        </div>
-    </div>
 
+        <div class="card">
+            <div class="card-header">
+                <ul class="nav nav-tabs card-header-tabs" role="tablist">
+                    <li class="nav-item" role="presentation">
+                        <a href="#tab-standings"
+                           class="nav-link{% if active_tab == 'standings' %} active{% endif %}"
+                           data-bs-toggle="tab"
+                           role="tab"
+                           aria-selected="{% if active_tab == 'standings' %}true{% else %}false{% endif %}">
+                            Tussenstand ({{ track_count }})
+                        </a>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <a href="#tab-submissions"
+                           class="nav-link{% if active_tab == 'submissions' %} active{% endif %}"
+                           data-bs-toggle="tab"
+                           role="tab"
+                           aria-selected="{% if active_tab == 'submissions' %}true{% else %}false{% endif %}">
+                            Ingezonden stemmen ({{ submissions|length }})
+                        </a>
+                    </li>
+                </ul>
+            </div>
+            <div class="tab-content">
+                <div class="tab-pane{% if active_tab == 'standings' %} active show{% endif %}" id="tab-standings" role="tabpanel">
+                    <div class="card-body border-bottom py-3">
+                        <div class="row g-2 align-items-center">
+                            <div class="col-md-6">
+                                <input type="search"
+                                       class="form-control"
+                                       id="standingsSearch"
+                                       placeholder="Zoek op titel of artiest...">
+                            </div>
+                            <div class="col-md-6 text-md-end text-muted small">
+                                <span id="standingsCount">{{ track_count }}</span> van {{ track_count }} nummers zichtbaar
+                            </div>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table card-table table-vcenter" id="standingsTable">
+                            <caption class="visually-hidden">Tussenstand voor {{ hitlist.name }}</caption>
+                            <thead>
+                                <tr>
+                                    <th class="w-1">#</th>
+                                    <th>Nummer</th>
+                                    <th>Punten</th>
+                                    <th>Stemmen</th>
+                                    <th class="w-1">Acties</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for track in standings %}
+                                    <tr{% if track.is_non_spotify %} class="bg-danger-lt"{% endif %}>
+                                        <td>
+                                            {% if forloop.counter == 1 %}
+                                                <span class="badge bg-yellow-lt">#1</span>
+                                            {% elif forloop.counter <= 3 %}
+                                                <span class="badge bg-secondary-lt">#{{ forloop.counter }}</span>
+                                            {% else %}
+                                                <span class="text-muted">{{ forloop.counter }}</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            <div class="d-flex align-items-center">
+                                                {% if track.image_url %}
+                                                    <img src="{{ track.image_url }}"
+                                                         alt=""
+                                                         class="avatar avatar-sm me-2"
+                                                         style="object-fit: cover;">
+                                                {% else %}
+                                                    <span class="avatar avatar-sm me-2">&#9835;</span>
+                                                {% endif %}
+                                                <div>
+                                                    <a href="{% url 'core:track-detail' track.id %}"
+                                                       class="fw-bold text-reset text-decoration-none">
+                                                        {{ track.title }}
+                                                    </a>
+                                                    <div class="text-muted small">{{ track.artists.all|artist_list }}</div>
+                                                    <div class="mt-1 d-flex flex-wrap gap-1 align-items-center">
+                                                        {% if track.is_non_spotify %}
+                                                            <span class="badge bg-warning-lt">Eigen nummer</span>
+                                                        {% elif track.spotify_url %}
+                                                            <a href="{{ track.spotify_url }}"
+                                                               target="_blank"
+                                                               rel="noopener noreferrer"
+                                                               class="badge bg-green-lt text-decoration-none">
+                                                                Spotify &#8599;
+                                                            </a>
+                                                        {% endif %}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <span class="badge bg-blue-lt fs-5">{{ track.score }}</span>
+                                        </td>
+                                        <td>{{ track.votes }}</td>
+                                        <td class="text-nowrap">
+                                            <a href="{% url 'core:track-detail' track.id %}"
+                                               class="btn btn-sm btn-outline-primary">
+                                                Details
+                                            </a>
+                                        </td>
+                                    </tr>
+                                {% empty %}
+                                    <tr>
+                                        <td colspan="5" class="text-center py-4 text-muted">
+                                            Nog geen stemmen binnen voor deze lijst.
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="tab-pane{% if active_tab == 'submissions' %} active show{% endif %}" id="tab-submissions" role="tabpanel">
+                    <div class="card-body border-bottom py-3">
+                        <div class="row g-2 align-items-center">
+                            <div class="col-md-5">
+                                <input type="search"
+                                       class="form-control"
+                                       id="submissionsSearch"
+                                       placeholder="Zoek op stemmer of nummer...">
+                            </div>
+                            <div class="col-md-3">
+                                <select class="form-select" id="submissionsStatusFilter">
+                                    <option value="all">Alle stemmen</option>
+                                    <option value="valid">Alleen geldig</option>
+                                    <option value="invalid">Alleen ongeldig</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4 text-md-end text-muted small">
+                                <span id="submissionsCount">{{ submissions|length }}</span> van {{ submissions|length }} inzendingen zichtbaar
+                            </div>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table card-table table-vcenter" id="submissionsTable">
+                            <caption class="visually-hidden">Alle stemmen voor {{ hitlist.name }}</caption>
+                            <thead>
+                                <tr>
+                                    <th>Status</th>
+                                    <th>Door</th>
+                                    <th>Tijd</th>
+                                    <th>#1 (5 pt)</th>
+                                    <th>#2 (4 pt)</th>
+                                    <th>#3 (3 pt)</th>
+                                    <th>#4 (2 pt)</th>
+                                    <th>#5 (1 pt)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for submission in submissions %}
+                                    {% with votes=submission.ordered_votes %}
+                                        <tr data-invalidated="{{ submission.is_invalidated|yesno:'true,false' }}">
+                                            <td class="text-nowrap">
+                                                <a href="{% url 'core:toggle-submission-invalidation' submission.id %}?next={{ request.path|urlencode }}%3Ftab%3Dsubmissions"
+                                                   class="badge text-decoration-none {% if submission.is_invalidated %}bg-danger-lt{% else %}bg-green-lt{% endif %}">
+                                                    {% if submission.is_invalidated %}Ongeldig{% else %}Geldig{% endif %}
+                                                </a>
+                                            </td>
+                                            <td class="fw-bold">{{ submission.submitter_name }}</td>
+                                            <td class="text-muted text-nowrap small">{{ submission.timestamp|date:"d-m-Y H:i" }}</td>
+                                            <td>
+                                                {% if votes.0 %}
+                                                    <a href="{% url 'core:track-detail' votes.0.track.id %}" class="text-reset text-decoration-none">
+                                                        {{ votes.0.track.title }}
+                                                    </a>
+                                                    <div class="text-muted small">{{ votes.0.track.artists.all|artist_list }}</div>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if votes.1 %}
+                                                    <a href="{% url 'core:track-detail' votes.1.track.id %}" class="text-reset text-decoration-none">
+                                                        {{ votes.1.track.title }}
+                                                    </a>
+                                                    <div class="text-muted small">{{ votes.1.track.artists.all|artist_list }}</div>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if votes.2 %}
+                                                    <a href="{% url 'core:track-detail' votes.2.track.id %}" class="text-reset text-decoration-none">
+                                                        {{ votes.2.track.title }}
+                                                    </a>
+                                                    <div class="text-muted small">{{ votes.2.track.artists.all|artist_list }}</div>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if votes.3 %}
+                                                    <a href="{% url 'core:track-detail' votes.3.track.id %}" class="text-reset text-decoration-none">
+                                                        {{ votes.3.track.title }}
+                                                    </a>
+                                                    <div class="text-muted small">{{ votes.3.track.artists.all|artist_list }}</div>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if votes.4 %}
+                                                    <a href="{% url 'core:track-detail' votes.4.track.id %}" class="text-reset text-decoration-none">
+                                                        {{ votes.4.track.title }}
+                                                    </a>
+                                                    <div class="text-muted small">{{ votes.4.track.artists.all|artist_list }}</div>
+                                                {% endif %}
+                                            </td>
+                                        </tr>
+                                    {% endwith %}
+                                {% empty %}
+                                    <tr>
+                                        <td colspan="8" class="text-center py-4 text-muted">
+                                            Nog geen stemmen binnen voor deze lijst.
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <script>
+            (function () {
+                const standingsSearch = document.getElementById("standingsSearch");
+                const standingsTable = document.getElementById("standingsTable");
+                const standingsCount = document.getElementById("standingsCount");
+
+                if (standingsSearch && standingsTable) {
+                    const rows = Array.from(standingsTable.querySelectorAll("tbody tr")).filter(
+                        (row) => row.querySelectorAll("td").length > 1
+                    );
+                    standingsSearch.addEventListener("input", function () {
+                        const q = this.value.trim().toLowerCase();
+                        let visible = 0;
+                        rows.forEach((row) => {
+                            const match = !q || row.textContent.toLowerCase().includes(q);
+                            row.style.display = match ? "" : "none";
+                            if (match) visible += 1;
+                        });
+                        if (standingsCount) standingsCount.textContent = String(visible);
+                    });
+                }
+
+                const submissionsSearch = document.getElementById("submissionsSearch");
+                const submissionsFilter = document.getElementById("submissionsStatusFilter");
+                const submissionsTable = document.getElementById("submissionsTable");
+                const submissionsCount = document.getElementById("submissionsCount");
+
+                if (submissionsTable) {
+                    const rows = Array.from(submissionsTable.querySelectorAll("tbody tr")).filter(
+                        (row) => row.hasAttribute("data-invalidated")
+                    );
+                    const applySubmissionsFilter = () => {
+                        const q = submissionsSearch ? submissionsSearch.value.trim().toLowerCase() : "";
+                        const status = submissionsFilter ? submissionsFilter.value : "all";
+                        let visible = 0;
+                        rows.forEach((row) => {
+                            const isInvalid = row.getAttribute("data-invalidated") === "true";
+                            const statusMatch =
+                                status === "all" ||
+                                (status === "valid" && !isInvalid) ||
+                                (status === "invalid" && isInvalid);
+                            const textMatch = !q || row.textContent.toLowerCase().includes(q);
+                            const show = statusMatch && textMatch;
+                            row.style.display = show ? "" : "none";
+                            if (show) visible += 1;
+                        });
+                        if (submissionsCount) submissionsCount.textContent = String(visible);
+                    };
+
+                    if (submissionsSearch) {
+                        submissionsSearch.addEventListener("input", applySubmissionsFilter);
+                    }
+                    if (submissionsFilter) {
+                        submissionsFilter.addEventListener("change", applySubmissionsFilter);
+                    }
+                }
+            })();
+        </script>
+    {% else %}
+        <div class="card">
+            <div class="card-body text-center py-5">
+                <h3>Nog geen Top 100 lijsten aangemaakt</h3>
+                <p class="text-muted">Maak eerst een lijst aan om stemmen en tussenstanden te bekijken.</p>
+                <a href="{% url 'core:hitlist-create' %}" class="btn btn-primary">
+                    Nieuwe lijst aanmaken
+                </a>
+            </div>
+        </div>
+    {% endif %}
 {% endblock %}

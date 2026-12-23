@@ -321,3 +321,280 @@ class MergeTracksViewTests(TestCase):
             reverse("core:similar-track-list"),
             fetch_redirect_response=False,
         )
+
+
+class DashboardViewTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            username="admin", password="secret"
+        )
+        self.url = reverse("core:dashboard")
+
+    def test_requires_login(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 302)
+
+    def test_handles_empty_database_without_hitlists(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Nog geen Top 100 lijsten aangemaakt")
+
+    def test_renders_kpis_clickable_tracks_csv_button_and_no_voter_table(self):
+        self.client.force_login(self.user)
+        hitlist = get_hit_list()
+        artist = Artist.objects.create(name="Queen")
+        track_top = Track.objects.create(
+            title="Bohemian Rhapsody",
+            spotify_uri="spotify:track:br1",
+            spotify_url="https://open.spotify.com/track/br1",
+        )
+        track_top.artists.add(artist)
+        track_second = Track.objects.create(
+            title="Radio Ga Ga",
+            spotify_uri="spotify:track:rgg1",
+        )
+        track_second.artists.add(artist)
+
+        sub = VoteSubmission.objects.create(
+            submitter_name="Alice", hit_list=hitlist
+        )
+        # Insert lower-point vote first to verify ordering by -points
+        Vote.objects.create(track=track_second, submission=sub, points=4)
+        Vote.objects.create(track=track_top, submission=sub, points=5)
+
+        bad_sub = VoteSubmission.objects.create(
+            submitter_name="Invalid Voter",
+            hit_list=hitlist,
+            is_invalidated=True,
+        )
+        Vote.objects.create(track=track_second, submission=bad_sub, points=5)
+
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["vote_count"], 1)
+        self.assertEqual(response.context["invalidated"], 1)
+        self.assertEqual(response.context["track_count"], 2)
+        self.assertTrue(response.context["is_hitlist_open"])
+
+        # CSV export button present, old voter names table removed
+        self.assertContains(
+            response, reverse("core:hitlist-export-voters", args=[hitlist.id])
+        )
+        self.assertNotContains(response, "Stem namen")
+
+        # Clickable track detail links
+        self.assertContains(
+            response, reverse("core:track-detail", args=[track_top.id])
+        )
+        self.assertContains(
+            response, reverse("core:track-detail", args=[track_second.id])
+        )
+
+        # Ordered votes in submission are descending by points (#1 = 5 pt)
+        submissions = response.context["submissions"]
+        valid_sub = next(s for s in submissions if s.id == sub.id)
+        self.assertEqual(
+            [v.track.id for v in valid_sub.ordered_votes],
+            [track_top.id, track_second.id],
+        )
+
+    def test_respects_list_and_tab_query_params(self):
+        self.client.force_login(self.user)
+        now = datetime.now()
+        hitlist_1 = HitList.objects.create(
+            name="Old List",
+            vote_start_date=now - timedelta(days=20),
+            vote_end_date=now - timedelta(days=10),
+        )
+        hitlist_2 = HitList.objects.create(
+            name="New List",
+            vote_start_date=now - timedelta(days=1),
+            vote_end_date=now + timedelta(days=1),
+        )
+        response = self.client.get(
+            self.url, {"list": str(hitlist_1.id), "tab": "submissions"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["hitlist"], hitlist_1)
+        self.assertNotEqual(response.context["hitlist"], hitlist_2)
+        self.assertEqual(response.context["active_tab"], "submissions")
+
+
+class HitListExportVotersViewTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            username="admin", password="secret"
+        )
+        self.hitlist = get_hit_list()
+        self.url = reverse(
+            "core:hitlist-export-voters", args=[self.hitlist.id]
+        )
+
+    def test_requires_login(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 302)
+
+    def test_exports_csv_and_excludes_invalidated(self):
+        self.client.force_login(self.user)
+        VoteSubmission.objects.create(
+            submitter_name="Valid Voter", hit_list=self.hitlist
+        )
+        VoteSubmission.objects.create(
+            submitter_name="Invalid Voter",
+            hit_list=self.hitlist,
+            is_invalidated=True,
+        )
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "text/csv; charset=utf-8")
+        body = response.content.decode("utf-8")
+        self.assertIn("Valid Voter", body)
+        self.assertNotIn("Invalid Voter", body)
+
+    def test_returns_404_for_unknown_hitlist(self):
+        self.client.force_login(self.user)
+        response = self.client.get(
+            reverse(
+                "core:hitlist-export-voters",
+                args=["00000000-0000-0000-0000-000000000000"],
+            )
+        )
+        self.assertEqual(response.status_code, 404)
+
+
+class TrackDetailViewTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            username="admin", password="secret"
+        )
+        self.artist = Artist.objects.create(name="AC/DC")
+        self.track = Track.objects.create(
+            title="Thunderstruck",
+            spotify_uri="spotify:track:ts1",
+            spotify_url="https://open.spotify.com/track/ts1",
+        )
+        self.track.artists.add(self.artist)
+        self.other = Track.objects.create(
+            title="Highway to Hell",
+            spotify_uri="spotify:track:hth1",
+        )
+        self.other.artists.add(self.artist)
+
+        self.ed1 = HitList.objects.create(
+            name="Top 100 2025",
+            vote_start_date=datetime(2025, 1, 1),
+            vote_end_date=datetime(2025, 1, 10),
+        )
+        self.ed2 = HitList.objects.create(
+            name="Top 100 2026",
+            vote_start_date=datetime(2026, 1, 1),
+            vote_end_date=datetime(2026, 1, 10),
+        )
+
+        s1 = VoteSubmission.objects.create(
+            submitter_name="Alice", hit_list=self.ed1
+        )
+        Vote.objects.create(track=self.other, submission=s1, points=5)
+        Vote.objects.create(track=self.track, submission=s1, points=3)
+
+        s2 = VoteSubmission.objects.create(
+            submitter_name="Bob", hit_list=self.ed2
+        )
+        Vote.objects.create(track=self.track, submission=s2, points=5)
+        Vote.objects.create(track=self.other, submission=s2, points=2)
+
+        s_bad = VoteSubmission.objects.create(
+            submitter_name="Charlie",
+            hit_list=self.ed2,
+            is_invalidated=True,
+        )
+        Vote.objects.create(track=self.track, submission=s_bad, points=5)
+
+        self.url = reverse("core:track-detail", args=[self.track.id])
+
+    def test_requires_login(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 302)
+
+    def test_returns_404_for_unknown_track(self):
+        self.client.force_login(self.user)
+        response = self.client.get(
+            reverse(
+                "core:track-detail",
+                args=["00000000-0000-0000-0000-000000000000"],
+            )
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_renders_points_voters_and_edition_history(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Thunderstruck")
+        self.assertContains(response, "AC/DC")
+        self.assertContains(response, "Alice")
+        self.assertContains(response, "Bob")
+        self.assertContains(response, "Charlie")
+        self.assertContains(response, "Top 100 2025")
+        self.assertContains(response, "Top 100 2026")
+        self.assertContains(response, "+1")
+        self.assertEqual(response.context["total_points"], 8)
+        self.assertEqual(response.context["total_votes"], 2)
+        self.assertEqual(response.context["valid_votes_shown"], 2)
+        self.assertEqual(response.context["invalid_votes_shown"], 1)
+        self.assertEqual(response.context["best_edition"].position, 1)
+
+    def test_filters_voters_by_edition_and_handles_invalid_list_param(self):
+        self.client.force_login(self.user)
+        response = self.client.get(self.url, {"list": str(self.ed1.id)})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.context["votes"]), 1)
+        self.assertEqual(
+            response.context["votes"][0].submission.submitter_name, "Alice"
+        )
+        self.assertEqual(response.context["points_shown"], 3)
+
+        response = self.client.get(self.url, {"list": "not-a-uuid"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["selected_hitlist_id"], "all")
+        self.assertEqual(len(response.context["votes"]), 3)
+
+
+class ToggleSubmissionInvalidationTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            username="admin", password="secret"
+        )
+        self.hitlist = get_hit_list()
+        self.submission = VoteSubmission.objects.create(
+            submitter_name="Voter", hit_list=self.hitlist
+        )
+        self.url = reverse(
+            "core:toggle-submission-invalidation", args=[self.submission.id]
+        )
+
+    def test_toggles_and_redirects_to_safe_next_url(self):
+        self.client.force_login(self.user)
+        safe_next = "/dashboard/?tab=submissions"
+        response = self.client.get(self.url, {"next": safe_next})
+        self.assertRedirects(
+            response, safe_next, fetch_redirect_response=False
+        )
+        self.submission.refresh_from_db()
+        self.assertTrue(self.submission.is_invalidated)
+
+    def test_ignores_unsafe_external_next_url(self):
+        self.client.force_login(self.user)
+        response = self.client.get(
+            self.url, {"next": "https://evil.example/phish"}
+        )
+        self.assertRedirects(
+            response, reverse("core:dashboard"), fetch_redirect_response=False
+        )
+        self.submission.refresh_from_db()
+        self.assertTrue(self.submission.is_invalidated)

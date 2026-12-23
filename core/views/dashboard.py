@@ -1,9 +1,11 @@
+import datetime
 import logging
 import uuid
 from typing import Any, Optional
 
 from django.contrib import messages
-from django.db.models import Count
+from django.db.models import Count, Prefetch
+from django.http import HttpRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
@@ -20,7 +22,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 
 from core.forms import MergeTracksForm
 from core.models.music import Track
-from core.models.voting import HitList, VoteSubmission
+from core.models.voting import HitList, Vote, VoteSubmission
 from core.services.music import SimilarTrackService
 from core.services.settings import SettingsService
 from core.services.voting import HitListService
@@ -33,9 +35,23 @@ DASHBOARD_URL = "core:dashboard"
 SIMILAR_TRACK_LIST_URL = "core:similar-track-list"
 THRESHOLD_CHOICES = [65, 70, 75, 80, 85, 90]
 VALID_SCOPES = {"all", "voted", "current"}
+VALID_DASHBOARD_TABS = {"standings", "submissions"}
 
 
 logger = logging.getLogger(__name__)
+
+
+def _get_safe_next_url(request: HttpRequest) -> Optional[str]:
+    candidate = request.POST.get("next") or request.GET.get("next")
+    if not candidate:
+        return None
+    if url_has_allowed_host_and_scheme(
+        url=candidate,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return candidate
+    return None
 
 
 class DashboardView(LoginRequiredMixin, TemplateView):
@@ -47,16 +63,151 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             SettingsService.set_current_hitlist(request, hitlist)
         return super().get(request, *args, **kwargs)
 
-    def get_context_data(self, **kwargs):
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         ctx = super().get_context_data(**kwargs)
-        ctx["hitlists"] = HitList.objects.all()
-        ctx["hitlist"] = SettingsService.get_current_hitlist(self.request)
-        ctx["vote_count"] = VoteSubmission.objects.filter(
-            hit_list=ctx["hitlist"], is_invalidated=False
-        ).count()
-        ctx["invalidated"] = VoteSubmission.objects.filter(
-            hit_list=ctx["hitlist"], is_invalidated=True
-        ).count()
+        hitlists = HitList.objects.all().order_by("-vote_start_date", "name")
+        try:
+            hitlist = SettingsService.get_current_hitlist(self.request)
+        except HitList.DoesNotExist:
+            hitlist = HitList.objects.order_by("-vote_start_date").first()
+            SettingsService.set_current_hitlist(self.request, hitlist)
+
+        active_tab = self.request.GET.get("tab", "standings")
+        if active_tab not in VALID_DASHBOARD_TABS:
+            active_tab = "standings"
+
+        if hitlist is not None:
+            standings = list(hitlist.get_list())
+            ordered_votes_qs = (
+                Vote.objects.select_related("track")
+                .prefetch_related("track__artists")
+                .order_by("-points")
+            )
+            submissions = list(
+                VoteSubmission.objects.filter(hit_list=hitlist)
+                .order_by("-timestamp")
+                .prefetch_related(
+                    Prefetch(
+                        "vote_set",
+                        queryset=ordered_votes_qs,
+                        to_attr="ordered_votes",
+                    )
+                )
+            )
+            vote_count = sum(1 for s in submissions if not s.is_invalidated)
+            invalidated = len(submissions) - vote_count
+            track_count = len(standings)
+            now = datetime.datetime.now()
+            is_hitlist_open = (
+                not hitlist.is_closed
+                and hitlist.vote_start_date <= now <= hitlist.vote_end_date
+            )
+        else:
+            standings = []
+            submissions = []
+            vote_count = 0
+            invalidated = 0
+            track_count = 0
+            is_hitlist_open = False
+
+        ctx["hitlists"] = hitlists
+        ctx["hitlist"] = hitlist
+        ctx["standings"] = standings
+        ctx["submissions"] = submissions
+        ctx["vote_count"] = vote_count
+        ctx["invalidated"] = invalidated
+        ctx["track_count"] = track_count
+        ctx["is_hitlist_open"] = is_hitlist_open
+        ctx["active_tab"] = active_tab
+        return ctx
+
+
+class TrackDetailView(LoginRequiredMixin, TemplateView):
+    template_name = "dashboard/track_detail.html"
+
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        ctx = super().get_context_data(**kwargs)
+        track = get_object_or_404(
+            Track.objects.prefetch_related("artists"), id=kwargs["pk"]
+        )
+        edition_history = HitListService.get_track_edition_history(track)
+
+        try:
+            current_hitlist = SettingsService.get_current_hitlist(self.request)
+        except HitList.DoesNotExist:
+            current_hitlist = None
+
+        current_edition_stats = None
+        if current_hitlist is not None:
+            current_edition_stats = next(
+                (
+                    e
+                    for e in edition_history
+                    if e.hitlist.id == current_hitlist.id
+                ),
+                None,
+            )
+        if current_edition_stats is None and edition_history:
+            current_edition_stats = edition_history[0]
+
+        total_points = sum(e.points for e in edition_history)
+        total_votes = sum(e.vote_count for e in edition_history)
+        ranked_editions = [
+            e for e in edition_history if e.position is not None
+        ]
+        best_edition = (
+            min(ranked_editions, key=lambda e: e.position or 0)
+            if ranked_editions
+            else None
+        )
+
+        selected_list_param = self.request.GET.get("list", "all")
+        selected_hitlist_id = "all"
+        votes_qs = (
+            Vote.objects.filter(track=track)
+            .select_related("submission", "submission__hit_list")
+            .order_by(
+                "-submission__hit_list__vote_start_date",
+                "-points",
+                "-submission__timestamp",
+            )
+        )
+        if selected_list_param != "all":
+            try:
+                parsed_uuid = uuid.UUID(selected_list_param)
+            except (ValueError, TypeError):
+                parsed_uuid = None
+            if (
+                parsed_uuid is not None
+                and HitList.objects.filter(id=parsed_uuid).exists()
+            ):
+                votes_qs = votes_qs.filter(submission__hit_list_id=parsed_uuid)
+                selected_hitlist_id = str(parsed_uuid)
+
+        votes = list(votes_qs)
+        valid_votes_shown = sum(
+            1 for v in votes if not v.submission.is_invalidated
+        )
+        invalid_votes_shown = len(votes) - valid_votes_shown
+        points_shown = sum(
+            v.points for v in votes if not v.submission.is_invalidated
+        )
+
+        ctx["track"] = track
+        ctx["edition_history"] = edition_history
+        ctx["current_hitlist"] = current_hitlist
+        ctx["current_edition_stats"] = current_edition_stats
+        ctx["total_points"] = total_points
+        ctx["total_votes"] = total_votes
+        ctx["best_edition"] = best_edition
+        ctx["editions_ranked_count"] = len(ranked_editions)
+        ctx["editions_total_count"] = len(edition_history)
+        ctx["votes"] = votes
+        ctx["selected_hitlist_id"] = selected_hitlist_id
+        ctx["valid_votes_shown"] = valid_votes_shown
+        ctx["invalid_votes_shown"] = invalid_votes_shown
+        ctx["points_shown"] = points_shown
+        ctx["return_url"] = self.request.get_full_path()
         return ctx
 
 
@@ -155,6 +306,12 @@ class HitListExportView(LoginRequiredMixin, View):
         return HitListService.export_to_excel(hitlist)
 
 
+class HitListExportVotersView(LoginRequiredMixin, View):
+    def get(self, request, pk, *args, **kwargs):
+        hitlist = get_object_or_404(HitList, id=pk)
+        return HitListService.export_voters_to_csv(hitlist)
+
+
 class CustomTrackListView(LoginRequiredMixin, ListView):
     model = Track
     template_name = "dashboard/cms/tracklist.html"
@@ -201,20 +358,6 @@ class MergeTracksView(LoginRequiredMixin, FormView):
             .first()
         )
 
-    def _get_safe_next_url(self) -> Optional[str]:
-        candidate = self.request.POST.get("next") or self.request.GET.get(
-            "next"
-        )
-        if not candidate:
-            return None
-        if url_has_allowed_host_and_scheme(
-            url=candidate,
-            allowed_hosts={self.request.get_host()},
-            require_https=self.request.is_secure(),
-        ):
-            return candidate
-        return None
-
     def get_initial(self) -> dict[str, Any]:
         initial = super().get_initial()
         merge_from = self._parse_track_from_param("merge_from")
@@ -241,11 +384,11 @@ class MergeTracksView(LoginRequiredMixin, FormView):
             if preview_to is not None
             else 0
         )
-        ctx["next_url"] = self._get_safe_next_url()
+        ctx["next_url"] = _get_safe_next_url(self.request)
         return ctx
 
     def get_success_url(self) -> str:
-        return self._get_safe_next_url() or str(
+        return _get_safe_next_url(self.request) or str(
             reverse_lazy(SIMILAR_TRACK_LIST_URL)
         )
 
@@ -261,10 +404,12 @@ class MergeTracksView(LoginRequiredMixin, FormView):
 
 class ToggleSubmissionInvalidation(LoginRequiredMixin, View):
     def get(self, request, votesubmissionid, *args, **kwargs):
-        submission = VoteSubmission.objects.get(id=votesubmissionid)
+        submission = get_object_or_404(VoteSubmission, id=votesubmissionid)
         submission.is_invalidated = not submission.is_invalidated
         submission.save()
-        return redirect(reverse_lazy(DASHBOARD_URL))
+        return redirect(
+            _get_safe_next_url(request) or reverse_lazy(DASHBOARD_URL)
+        )
 
 
 class HitListCreateSpotifyPlaylistView(View):
